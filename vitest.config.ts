@@ -1,9 +1,10 @@
 import { defineConfig } from 'vitest/config';
 
 /**
- * The plugin's specs, which run once before each release to npm, in Node, as a site's server runs
- * the plugin's server half; the page's half is read there with the SDK mocked. Each test file
- * loads in an environment stripped of credentials (`test/no-credentials.ts`).
+ * The plugin's specs, which run in the test workflow, on each pull request and each push to main,
+ * in Node, as a site's server runs the plugin's server half; the page's half is read there with the
+ * SDK mocked. Each test file loads in an environment stripped of credentials
+ * (`test/no-credentials.ts`).
  */
 export default defineConfig({
   test: {
