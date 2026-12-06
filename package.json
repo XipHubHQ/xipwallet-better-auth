@@ -1,0 +1,81 @@
+{
+  "name": "@xiphub/xipwallet-better-auth",
+  "version": "0.1.1",
+  "keywords": [
+    "xipwallet",
+    "better-auth",
+    "wallet",
+    "passkey"
+  ],
+  "homepage": "https://github.com/XipHubHQ/xipwallet-better-auth#readme",
+  "bugs": {
+    "url": "https://xipwallet.org/contact"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/XipHubHQ/xipwallet-better-auth.git"
+  },
+  "author": {
+    "name": "XipWallet",
+    "url": "https://xipwallet.org"
+  },
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "!dist/**/*.spec.*",
+    "!dist/**/*.tsbuildinfo",
+    "src",
+    "!src/**/*.spec.*",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "@xipwallet/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./client": {
+      "@xipwallet/source": "./src/client.ts",
+      "types": "./dist/client.d.ts",
+      "import": "./dist/client.js",
+      "default": "./dist/client.js"
+    }
+  },
+  "dependencies": {
+    "@xiphub/xipwallet-sdk": "^0.1.1",
+    "jose": "^6.2.18",
+    "zod": "^4.5.4"
+  },
+  "peerDependencies": {
+    "@better-auth/core": "^1.7.28",
+    "better-auth": "^1.7.28"
+  },
+  "packageManager": "pnpm@10.23.0",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "gates": "scripts/gates.sh",
+    "prepack": "pnpm run build"
+  },
+  "devDependencies": {
+    "@better-auth/core": "1.7.28",
+    "@types/node": "24.19.2",
+    "better-auth": "1.7.28",
+    "prettier": "3.10.1",
+    "typescript": "6.0.3",
+    "vitest": "5.1.1"
+  }
+}

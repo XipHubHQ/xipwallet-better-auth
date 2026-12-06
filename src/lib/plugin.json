@@ -1,0 +1,17 @@
+{
+  "issuers": {
+    "production": "https://xipwallet.org",
+    "development": "https://dev.xipwallet.org"
+  },
+  "keySetPath": "/.well-known/jwks.json",
+  "tokenType": "xipwallet-sign-in+jwt",
+  "nonce": {
+    "length": 32,
+    "pattern": "^[A-Za-z0-9]{8,128}$",
+    "lifetimeSeconds": 900
+  },
+  "rateLimit": {
+    "windowSeconds": 10,
+    "max": 3
+  }
+}
