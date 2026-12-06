@@ -1,6 +1,6 @@
 #!/bin/sh
 # The repository's gate, run before every pull request: formatted, built and typechecked. The specs
-# run once before each release to npm, with pnpm test.
+# run in the test workflow, on each pull request and each push to main, with pnpm test.
 set -eu
 cd "$(dirname "$0")/.."
 
