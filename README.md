@@ -7,7 +7,7 @@ address. The session is Better Auth's own.
 ## Before you start
 
 The pop-up answers only pages whose origin is registered as yours. Send us, through
-[xipwallet.org/contact](https://xipwallet.org/contact) on For businesses:
+[xipwallet.ai/contact](https://xipwallet.ai/contact) on For businesses:
 
 - your site's name, as people know it;
 - each origin your pages sign in from, such as `https://example.com`, for production and for
@@ -68,7 +68,7 @@ signInButton.addEventListener('click', async () => {
 ```
 
 Call it first in a click's handler, before any `await`: the pop-up opens at once, and a browser
-blocks one that opens later. The pop-up opens on app.xipwallet.org, or app.dev.xipwallet.org in
+blocks one that opens later. The pop-up opens on app.xipwallet.ai, or app.dev.xipwallet.ai in
 development; on a phone, as a tab of its own.
 
 The person signs in to XipWallet, or signs up if they're new, with their passkey. They sign
@@ -86,8 +86,8 @@ The page that opens the pop-up keeps its link to it only where it sends no
 Your server makes a nonce for each sign-in at `POST /xipwallet/nonce`, under Better Auth's path, and
 keeps it 15 minutes. The pop-up gives your page XipWallet's signed token, which holds that nonce and
 the person's wallet address, and your page sends it to `POST /xipwallet/verify`. Your server checks
-it against XipWallet's key set at `https://xipwallet.org/.well-known/jwks.json`, or
-`https://dev.xipwallet.org/.well-known/jwks.json` in development: its signature; that it's a
+it against XipWallet's key set at `https://xipwallet.ai/.well-known/jwks.json`, or
+`https://dev.xipwallet.ai/.well-known/jwks.json` in development: its signature; that it's a
 sign-in's token from XipWallet, for one of your `origins` and not expired; and that its nonce is one
 your server made and hasn't taken yet.
 

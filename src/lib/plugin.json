@@ -1,7 +1,7 @@
 {
   "issuers": {
-    "production": "https://xipwallet.org",
-    "development": "https://dev.xipwallet.org"
+    "production": "https://xipwallet.ai",
+    "development": "https://dev.xipwallet.ai"
   },
   "keySetPath": "/.well-known/jwks.json",
   "tokenType": "xipwallet-sign-in+jwt",
