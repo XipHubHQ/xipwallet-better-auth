@@ -1,6 +1,6 @@
 {
   "name": "@xiphub/xipwallet-better-auth",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "keywords": [
     "xipwallet",
     "better-auth",
@@ -9,7 +9,7 @@
   ],
   "homepage": "https://github.com/XipHubHQ/xipwallet-better-auth#readme",
   "bugs": {
-    "url": "https://xipwallet.org/contact"
+    "url": "https://xipwallet.ai/contact"
   },
   "repository": {
     "type": "git",
@@ -17,7 +17,7 @@
   },
   "author": {
     "name": "XipWallet",
-    "url": "https://xipwallet.org"
+    "url": "https://xipwallet.ai"
   },
   "license": "MIT",
   "type": "module",
@@ -52,7 +52,7 @@
     }
   },
   "dependencies": {
-    "@xiphub/xipwallet-sdk": "^0.1.1",
+    "@xiphub/xipwallet-sdk": "^0.2.0",
     "jose": "^6.2.18",
     "zod": "^4.5.4"
   },

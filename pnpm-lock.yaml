@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@xiphub/xipwallet-sdk':
-        specifier: ^0.1.1
-        version: 0.1.1
+        specifier: ^0.2.0
+        version: 0.2.0
       jose:
         specifier: ^6.2.18
         version: 6.2.18
@@ -288,8 +288,8 @@ packages:
   '@vitest/spy@5.1.1':
     resolution: {integrity: sha512-6K8C6alQG1/Yc8/ZI22iJS7JEsxPdVzqtqDq+/xM4Z0mGVykemMVjLhqMy/q6/IHYG3kKD8hKSwRen/ZdyI9vQ==}
 
-  '@xiphub/xipwallet-sdk@0.1.1':
-    resolution: {integrity: sha512-q7JxSiZ5eKt1LJ6eJmr9WJtjEMUz+OJWZnp7xWfaHuJGe9JCxvIvsCB/TvyG2FgxHrlwTTVE7xJPZf5MD8H6rA==}
+  '@xiphub/xipwallet-sdk@0.2.0':
+    resolution: {integrity: sha512-RqkVQAGz7mSp76own2VKYlHPUH/BHQaWdGSI7euHOv2kxhF/I4C6GQYqwkucpL4tzzK4oLrJKoS2P/UtRj+nnQ==}
 
   assertion-error@2.0.1:
     resolution: {integrity: sha512-Izi8RQcffqCeNVgFigKli1ssklIbpHnCYc6AknXGYoB6grJqyeby7jv12JUQgmTAnIDnbck1uxksT4dzN3PWBA==}
@@ -818,7 +818,7 @@ snapshots:
 
   '@vitest/spy@5.1.1': {}
 
-  '@xiphub/xipwallet-sdk@0.1.1': {}
+  '@xiphub/xipwallet-sdk@0.2.0': {}
 
   assertion-error@2.0.1: {}
 
