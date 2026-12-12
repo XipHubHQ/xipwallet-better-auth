@@ -1,0 +1,233 @@
+#!/bin/sh
+#
+# The reads of the pre-push hook's key scan. Run from the repository's top as
+# `sh .githooks/scan-reads <command> ...`; the scanner is the caller's, which this script never
+# fetches, and its path is absolute. What it prints holds no key: a find is printed as its rule and
+# its place, and the scanner redacts the rest.
+#
+#   range <revision word>...
+#     The commits a scan is about to read, named as git names them: `<tip> --not --remotes=<name>`, or
+#     `<base>..<tip>`. gitleaks exits 0 when the git log it runs fails, so a scan that can't read every
+#     commit would pass the ones it couldn't: this runs the same git log first, and refuses (exit 1)
+#     unless it exits 0 and writes no error. A git older than 2.36, which has no remerge-diff, fails
+#     it. It refuses a merge of three or more parents among them too: git redoes only a merge of two,
+#     so no patch shows such a merge's own lines. On success it prints the words gitleaks' --log-opts
+#     takes, the options and then the revision words, so that what the scanner reads is the very text
+#     git was shown to read. --no-color keeps a color setting out of the patch, and --no-renames keeps
+#     renames out of it, so that a renamed file is read whole under its new name and the rename search,
+#     which gives up with a warning past about a thousand files each way, never runs. --root keeps a
+#     root commit's patch in it, which log.showRoot=false would leave out, and the two prefixes keep
+#     each path whole, which diff.noprefix would cut.
+#
+#   paths <scanner> <commit>
+#     The added lines of the paths holding gitleaks.toml in one commit, read once more, as `text`
+#     reads a text, under gitleaks' default rules alone. gitleaks' default config, which
+#     .gitleaks.toml extends, skips every such path (the first entry of its global allowlist's paths at
+#     the version the hook names, 8.30.1: unanchored, its dot escaped), so the read of the commits never
+#     sees a key added there, .gitleaks.toml itself among them. Standard input has no path to skip, and
+#     the config is the default alone, so no allowance of ours counts: a false find is mended by
+#     rewording the line. A change of that version reads the entry again. Exit 0 where nothing is
+#     found; 3 where a key is, a line each on standard output as `rule file:line commit`, the commit by
+#     its first 8 characters; 1 where the patch of those paths can't be read whole, or its lines
+#     weren't.
+#
+#   text <scanner> <config> <file> <what>
+#     The text of <file>, read through the scanner's standard-input scan under <config>, an absolute
+#     path. That scan skips a text that opens like a binary file, by its first bytes or a tar file's
+#     marker 257 bytes in, with exit 0 and no word. So the read ends the text with a key of its own,
+#     made at run time, which the scanner must find, so that one that skips the text, or stops short of
+#     its end, can't pass it as clean. That key is never printed. <what> names the text where the read
+#     is refused. Exit 0 where nothing else is found; 3 where a key is, a line each on standard output
+#     as `rule line`, the line in <file>; 1 where the scanner didn't read the text to its end.
+#
+# It fails closed: where it can't read what it was asked to, it exits 1 and says why on standard
+# error. It writes nothing that stays: its temporary folder goes when it ends. POSIX shell throughout.
+
+set -f
+
+# git's pathspec settings would turn the pattern `paths` gives git into one file's name, or stop its
+# star at a slash, so the read would pass what it never saw. A push can bring one: git's manual says
+# its --literal-pathspecs "is equivalent to setting the GIT_LITERAL_PATHSPECS environment variable to
+# 1". And git reads a replacement ref's object in an object's place, while a push sends the object
+# itself, so every read here is of the objects as they are.
+unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
+export GIT_NO_REPLACE_OBJECTS=1
+
+usage() {
+  echo "usage: sh scan-reads range <revision word>..." >&2
+  echo "       sh scan-reads paths <scanner> <commit>" >&2
+  echo "       sh scan-reads text <scanner> <config> <file> <what>" >&2
+  exit 2
+}
+
+verb=$1
+case "$verb" in
+  range | paths | text) shift ;;
+  *) usage ;;
+esac
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/scan-reads.XXXXXX") || {
+  echo "The key scan has no temporary folder for its reads, so it refuses." >&2
+  exit 1
+}
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+
+# The scanner's standard-input scan of one text, ended with a made-up key it must find, as `text` says
+# above: scan_text <scanner> <config> <file> <what>. It prints each other find as `rule line` and
+# returns 3 where there is one, 0 where there is none, and 1 where the text wasn't read to its end.
+scan_text() {
+  here=$(cd "$(dirname "$0")" && pwd) || {
+    echo "The key scan can't find the folder of its own script, so it refuses." >&2
+    return 1
+  }
+  # A bounded read of random bytes, about a quarter of them letters and digits, so that no pipe's end
+  # can leave a reader of /dev/urandom running.
+  canary="ghp_$(head -c 1000 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9' | head -c 36)"
+  if [ "${#canary}" -ne 40 ]; then
+    echo "The key scan couldn't make the key it ends $4 with, so it refuses." >&2
+    return 1
+  fi
+  # The text, then a newline, which ends its last line where it has none and leaves a blank line where
+  # it has one, then the made-up key on a line of its own, which is so the text's newlines plus 2. The
+  # `# ` before it keeps a text that ends in a word such as `key:` from joining the made-up key into a
+  # find of its own.
+  if ! { cat "$3" && printf '\n# %s\n' "$canary"; } >"$work/stream"; then
+    echo "The key scan couldn't read $4, so it refuses." >&2
+    return 1
+  fi
+  mark=$(($(wc -l <"$3") + 2))
+  # From the temporary folder, which holds no .gitleaksignore.
+  report=$(cd "$work" && "$1" stdin --config "$2" --no-banner --redact --log-level error \
+    --exit-code 3 --ignore-gitleaks-allow --report-format template \
+    --report-template "$here/scanner-message.tmpl" --report-path - <"$work/stream")
+  code=$?
+  case "$code" in
+    0 | 3) ;;
+    *)
+      echo "The key scan didn't finish its read of $4 (exit $code), so it refuses." >&2
+      return 1
+      ;;
+  esac
+  # The made-up key's own find, at its line, is dropped and never printed; the others are the text's.
+  # A scanner that didn't find it, whatever its exit, didn't read the text to its end.
+  rest=$(printf '%s\n' "$report" | awk -v mark="$mark" '
+    NF == 0 { next }
+    $2 == mark { if ($1 == "github-pat") seen = 1; next }
+    { print }
+    END { exit !seen }
+  ') || {
+    echo "The key scan didn't find the made-up key it ended $4 with, so the scanner didn't read all of it: it refuses." >&2
+    return 1
+  }
+  [ -n "$rest" ] || return 0
+  printf '%s\n' "$rest"
+  return 3
+}
+
+case "$verb" in
+  range)
+    [ "$#" -ge 1 ] || usage
+    options="--no-color --text --no-textconv --no-renames --remerge-diff --root --src-prefix=a/ --dst-prefix=b/"
+    git log -p -U0 $options "$@" </dev/null >/dev/null 2>"$work/errors"
+    code=$?
+    if [ "$code" -ne 0 ] || [ -s "$work/errors" ]; then
+      echo "The key scan couldn't read all the commits it was given, so it refuses (git exited $code). It needs git 2.36 or later, which has remerge-diff. git wrote:" >&2
+      cat "$work/errors" >&2
+      exit 1
+    fi
+    # git redoes only a merge of two parents, so --remerge-diff prints nothing of a merge of three or
+    # more, whose own lines no read would see.
+    octopus=$(git rev-list --min-parents=3 "$@" </dev/null 2>"$work/errors")
+    code=$?
+    if [ "$code" -ne 0 ] || [ -s "$work/errors" ]; then
+      echo "The key scan couldn't list the commits it was given, so it refuses (git exited $code). git wrote:" >&2
+      cat "$work/errors" >&2
+      exit 1
+    fi
+    if [ -n "$octopus" ]; then
+      echo "The key scan can't read a merge of three or more parents, whose own lines git doesn't print, so it refuses:" >&2
+      printf '  %.8s\n' $octopus >&2
+      exit 1
+    fi
+    printf '%s %s\n' "$options" "$*"
+    ;;
+
+  paths)
+    [ "$#" -eq 2 ] || usage
+    scanner=$1
+    commit=$2
+    short=$(printf '%.8s' "$commit")
+    printf '%s\n' '[extend]' 'useDefault = true' >"$work/default.toml" || {
+      echo "The key scan has no config for its read of the paths holding gitleaks.toml, so it refuses." >&2
+      exit 1
+    }
+    # The commit's own patch of those paths, and no other commit's: given a pathspec, log walks back
+    # from the commit it is given and shows the newest commit that touches the path, so no-walk keeps
+    # it to the commit named. The manual's default mode drops a commit whose path matches a parent's;
+    # on git 2.54.0 this read keeps such a merge with or without sparse, its own resolution read
+    # either way, and sparse is there so that a git that drops it still reads it. The patch goes to a
+    # file by git's own exit, never through a pipe.
+    if ! git log --no-walk --sparse -p -U0 --no-color --text --no-textconv --no-renames \
+      --remerge-diff --root --src-prefix=a/ --dst-prefix=b/ --format= "$commit" -- '*gitleaks.toml*' \
+      </dev/null >"$work/patch" 2>"$work/errors" || [ -s "$work/errors" ]; then
+      echo "The key scan couldn't read the lines of $short in the paths holding gitleaks.toml, so it refuses. git wrote:" >&2
+      cat "$work/errors" >&2
+      exit 1
+    fi
+    [ -s "$work/patch" ] || exit 0
+    # A Mac's awk drops what follows a zero byte on its line, and git prints one under --text, so each
+    # becomes a space first: every line keeps its place, and every word its edge.
+    if ! LC_ALL=C tr '\000' ' ' <"$work/patch" >"$work/clean"; then
+      echo "The key scan couldn't read the lines of $short in the paths holding gitleaks.toml, so it refuses." >&2
+      exit 1
+    fi
+    # An awk pass keeps only the patch's added lines, each at its own line of the patch and without
+    # its plus, every other line blank, and notes, for each line of the patch, the file and the line
+    # an added one has in that file, so that a find's line leads back to both. The file is the path of
+    # the patch's header without its prefix: without the tab git ends it with where it holds a space,
+    # and, where git quotes a path it escapes, as git writes it between its quotes.
+    if ! LC_ALL=C awk -v text="$work/text" -v names="$work/names" '
+      /^diff / { hunk = 0 }
+      !hunk && /^\+\+\+ / {
+        path = substr($0, 5)
+        sub(/\t$/, "", path)
+        if (path ~ /^"/) path = substr(path, 2, length(path) - 2)
+        path = substr(path, 3)
+      }
+      /^@@ / { hunk = 1; split($3, nums, ","); line = substr(nums[1], 2) + 0 }
+      {
+        if (hunk && /^\+/) {
+          print substr($0, 2) > text
+          print path ":" line > names
+          line++
+        } else {
+          print "" > text
+          print "" > names
+        }
+      }
+    ' "$work/clean"; then
+      echo "The key scan couldn't read the lines of $short in the paths holding gitleaks.toml, so it refuses." >&2
+      exit 1
+    fi
+    report=$(scan_text "$scanner" "$work/default.toml" "$work/text" \
+      "the lines of $short in the paths holding gitleaks.toml")
+    code=$?
+    case "$code" in
+      0) ;;
+      3)
+        printf '%s\n' "$report" | while read -r rule number; do
+          printf '%s %s %s\n' "$rule" "$(sed -n "${number}p" "$work/names")" "$short"
+        done
+        exit 3
+        ;;
+      *) exit 1 ;;
+    esac
+    ;;
+
+  text)
+    [ "$#" -eq 4 ] || usage
+    scan_text "$@"
+    exit $?
+    ;;
+esac

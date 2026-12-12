@@ -68,6 +68,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "gates": "scripts/gates.sh",
+    "prepare": "node -e \"try{require('node:fs').existsSync('.git')&&require('node:child_process').execSync('git config core.hooksPath .githooks',{stdio:'ignore'})}catch{}\"",
     "prepack": "pnpm run build"
   },
   "devDependencies": {
