@@ -1,0 +1,2 @@
+{{ range . }}{{ .RuleID }} {{ .File }}:{{ .StartLine }} {{ printf "%.8s" .Commit }}
+{{ end }}

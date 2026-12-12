@@ -1,0 +1,327 @@
+#!/bin/sh
+#
+# No push carries a key: each is scanned first. This scans for keys what the push carries, and
+# refuses the push when a key is in it.
+#
+# Git gives this hook the remote's name and, on stdin, a line for each ref the push updates:
+#   <local ref> <local sha> <remote ref> <remote sha>
+# For each, the commits the remote doesn't have yet go through gitleaks, the machine's own. It looks
+# for keys and nothing else, and prints a find's rule, file, line and commit, never the key.
+#
+# What passes is main's to say, never the push's. The rules and the allow-list are the .gitleaks.toml
+# of the remote's main, as this clone last fetched it: read here with `git show`, kept in one
+# temporary file and given to each scan as its --config, but for the read of the paths holding
+# gitleaks.toml, which takes the default rules alone. The file in the work tree and the one in the
+# commits being pushed are never read. A .gitleaksignore at the top of the work tree, which
+# gitleaks reads whatever it is told, refuses the push; a gitleaks:allow comment is ignored; and
+# GITLEAKS_CONFIG and GITLEAKS_CONFIG_TOML are unset. Where main has no .gitleaks.toml, gitleaks'
+# default rules stand, given as a config of their own, since a scan given none reads the work
+# tree's file. A false find goes on .gitleaks.toml in a pull request of its own, merged to main
+# first, and the push follows once this clone has fetched main. This hook never fetches: where the
+# clone holds no copy of the remote's main the push is refused and the message names the fetch, and
+# an old copy is read as it stands, a refusal naming its commit.
+#
+# gitleaks' scan of a commit reads its patch alone, so each commit goes through it in three ways.
+# Its patch is read as text, whatever .gitattributes or git's own look says of a file, with a merge
+# commit's own lines, which git log prints no patch for: git redoes the merge in a temporary folder
+# of the repository's objects, which it removes. Its message, which no patch holds, goes through
+# gitleaks' standard-input scan behind the commit's id, so that what a message opens with can't
+# make gitleaks skip it as a file of another kind. And where the commit touches a path holding
+# gitleaks.toml, that path's added lines go through the standard-input scan once more, under
+# gitleaks' default rules alone, since the default config, which main's extends, skips every such
+# path: .githooks/scan-reads says how, and why no allowance of ours counts there. None of the scans
+# honors gitleaks:allow, so that a line or a message can't allow itself.
+#
+# The standard-input scan skips an input that opens like a binary file, by its first bytes or a tar
+# file's marker 257 bytes in, with exit 0 and no word. So each read through it, of a message, a tag or
+# a path's lines, ends its text with a made-up key it must find, and the push is refused where it
+# doesn't (.githooks/scan-reads).
+#
+# A tag is an object of its own, and its headers and its message are in no commit, so the reads
+# above never see a key written there, and a new tag on a commit the remote already holds adds no
+# commit to read at all. Each tag a pushed ref names, from the pushed object down to the commit the
+# chain ends in, is read once as text, under main's rules, and a find prints as the tag's first 8
+# characters and text:line. A ref whose chain ends in a blob or a tree is refused, since no read above
+# reaches one.
+#
+# The scanner is not fetched here. Install it yourself, as one file found on the PATH or at
+# ~/.local/bin/gitleaks, at the version find_scanner names below.
+#
+# Fails closed: where gitleaks is missing, is another version, or doesn't finish its scan or read a
+# text to its end, or where main's rules can't be read, the push is refused and the message says what
+# is wrong. So it is where git can't print every commit's lines, since gitleaks exits 0 when the git
+# log it runs fails: .githooks/scan-reads runs the same git log first and refuses unless it
+# succeeds, and refuses a merge of three or more parents, whose own lines no patch shows. No push
+# uses --no-verify.
+#
+# Writes nothing that stays: its temporary files, main's rules and the text of a read on standard
+# input, go when the hook ends, and so does the temporary folder each run of .githooks/scan-reads
+# makes.
+# Activated by `core.hooksPath`, which package.json's `prepare` sets in a clone of this repository,
+# so nothing machine-specific enters the repository. POSIX shell throughout: dash on Linux, bash as
+# sh on a Mac.
+
+remote="$1"
+
+# The temporary files: main's rules (read_rules makes it) and the text of a read on standard input,
+# a tag's or a commit's message. They go when the hook ends, an interrupt ending the hook through the
+# same exit.
+cfg=
+text_file=
+trap '[ -z "$cfg" ] || rm -f "$cfg"; [ -z "$text_file" ] || rm -f "$text_file"' EXIT
+trap 'exit 1' HUP INT TERM
+
+refuse() {
+  printf '%s\n' "$@" >&2
+  exit 1
+}
+
+top=$(git rev-parse --show-toplevel) || refuse "pre-push: not in a work tree."
+
+# gitleaks reads its rules from these before it reads the repository's own file, and a --config wins
+# over them; they are unset all the same, so that nothing stands in for main's rules.
+unset GITLEAKS_CONFIG GITLEAKS_CONFIG_TOML
+
+# git's pathspec settings change what a path means to git's commands, the read of main's rules below
+# and .githooks/scan-reads' read of a path's lines among them. And git reads a replacement ref's object
+# in an object's place, while a push sends the object itself. So every git call here, and the
+# scanner's own git log, runs without those settings and without replacement refs.
+unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
+export GIT_NO_REPLACE_OBJECTS=1
+
+# An all-zero sha, as git writes a ref that isn't there: the local sha of a deletion, the remote sha
+# of a new ref. Forty zeros for sha1, sixty-four for sha256.
+is_zero() {
+  case "$1" in
+    *[!0]*) return 1 ;;
+  esac
+  [ "${#1}" -eq 40 ] || [ "${#1}" -eq 64 ]
+}
+
+# Sets `bin` to the machine's gitleaks once it is the version `want` names, or refuses the push.
+find_scanner() {
+  want=8.30.1
+  bin=$(command -v gitleaks 2>/dev/null)
+  [ -x "$bin" ] || bin="${HOME:-}/.local/bin/gitleaks"
+  [ -x "$bin" ] || refuse "The push is refused: gitleaks $want isn't on this machine." \
+    "Install it, then push again: https://github.com/gitleaks/gitleaks/releases/tag/v$want"
+  have=$("$bin" version </dev/null 2>/dev/null)
+  have=${have#v}
+  [ "$have" = "$want" ] || refuse \
+    "The push is refused: $bin is version \"$have\", and the scan needs gitleaks $want." \
+    "Install it, then push again: https://github.com/gitleaks/gitleaks/releases/tag/v$want"
+}
+
+# Reads main's rules, once, before the first scan. It refuses the push where a .gitleaksignore
+# stands at the top of the work tree, and where the remote's main can't be read here. It sets `cfg`
+# to the temporary file holding the .gitleaks.toml of the remote's main, or the default rules where
+# main has none, and `trunk_id` to the short id of the main commit it read.
+read_rules() {
+  if [ -e "$top/.gitleaksignore" ] || [ -L "$top/.gitleaksignore" ]; then
+    refuse "The push is refused: a .gitleaksignore stands at the top of this work tree, and the key scan reads no such file." \
+      "A false find goes on .gitleaks.toml, in a pull request of its own, merged to main first."
+  fi
+  # On a push to a URL, git gives the hook the URL where a remote's name goes, and a URL can carry a
+  # credential: this refusal never prints $remote, and the lines below, which run once it names a
+  # remote of this clone, may.
+  git config --get "remote.$remote.url" </dev/null >/dev/null 2>&1 ||
+    refuse "The push is refused: where it goes isn't a remote of this clone, and the key scan reads its rules from a remote's main." \
+      "Push to a remote by its name, such as origin."
+  trunk=$(git rev-parse --verify --quiet "refs/remotes/$remote/main^{commit}" </dev/null) ||
+    refuse "The push is refused: this clone holds no copy of $remote's main, and the key scan reads its rules from there." \
+      "Fetch it, then push again: git fetch $remote main:refs/remotes/$remote/main"
+  trunk_id=$(git rev-parse --short "$trunk" </dev/null)
+  listed=$(git ls-tree --full-tree --name-only "$trunk" -- .gitleaks.toml </dev/null) ||
+    refuse "The push is refused: the key scan couldn't read $remote's main."
+  cfg=$(mktemp "${TMPDIR:-/tmp}/pre-push-rules.XXXXXX") ||
+    refuse "The push is refused: the key scan couldn't make its temporary file."
+  if [ -n "$listed" ]; then
+    git show "$trunk:.gitleaks.toml" >"$cfg" </dev/null ||
+      refuse "The push is refused: the key scan couldn't read .gitleaks.toml from $remote's main."
+  else
+    printf '%s\n' '[extend]' 'useDefault = true' >"$cfg"
+  fi
+}
+
+# Reads the tags a pushed object is, one by one down the chain, and what the chain ends in: a tag
+# holds headers and a message of its own, which no commit holds, so the reads of the commits never
+# see them. Each tag's text goes to a file by git's own exit, never through a pipe, and the next
+# object is the one its first line names. A find sets `found` and `status` and the chain goes on, so
+# that one run lists them all. It returns 1, `status` set, where the commits of this ref are not to
+# be read: a tag that can't be read, or whose first line names no object, and a chain that ends in
+# anything but a commit, which no read of the commits reaches.
+read_tags() {
+  object=$1
+  while :; do
+    short=$(printf '%.8s' "$object")
+    kind=$(git cat-file -t "$object" </dev/null) || {
+      printf '%s\n' "The push is refused: git couldn't read what $short is." >&2
+      status=1
+      return 1
+    }
+    case "$kind" in
+      commit) return 0 ;;
+      tag) ;;
+      *)
+        printf '%s\n' "The push is refused: $short is a $kind, which the key scan doesn't read." >&2
+        status=1
+        return 1
+        ;;
+    esac
+    git cat-file tag "$object" </dev/null >"$text_file" || {
+      printf '%s\n' "The push is refused: git couldn't read the tag $short." >&2
+      status=1
+      return 1
+    }
+    report=$(sh "$top/.githooks/scan-reads" text "$bin" "$cfg" "$text_file" "the tag $short" </dev/null)
+    code=$?
+    case "$code" in
+      0) ;;
+      3)
+        [ -n "$found" ] || printf '%s\n' "The push is refused: a key is in what it carries." >&2
+        printf '%s\n' "$report" | while read -r rule line; do
+          printf '  %s text:%s %s\n' "$rule" "$line" "$short" >&2
+        done
+        found=yes
+        status=1
+        ;;
+      *)
+        printf '%s\n' "The push is refused: the key scan didn't finish (exit $code)." >&2
+        status=1
+        ;;
+    esac
+    object=$(sed -n '1s/^object //p' "$text_file")
+    case "$object" in
+      '' | *[!0-9a-f]*)
+        printf '%s\n' "The push is refused: the tag $short names no object on its first line." >&2
+        status=1
+        return 1
+        ;;
+    esac
+  done
+}
+
+ready=
+status=0
+found=
+while read -r _ local_sha _ remote_sha; do
+  is_zero "$local_sha" && continue
+
+  if [ -z "$ready" ]; then
+    find_scanner
+    read_rules
+    text_file=$(mktemp "${TMPDIR:-/tmp}/pre-push-text.XXXXXX") ||
+      refuse "The push is refused: the key scan couldn't make its temporary file."
+    ready=yes
+  fi
+
+  # The tags this object is, and what they end in: the reads of the commits below never see a tag's
+  # own text.
+  read_tags "$local_sha" || continue
+
+  # The commits the remote lacks: past the remote's own tip where this clone has it, else past every
+  # remote-tracking branch of that remote.
+  if is_zero "$remote_sha" || ! git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+    range="$local_sha --not --remotes=$remote"
+  else
+    range="$remote_sha..$local_sha"
+  fi
+
+  # The words gitleaks reads the commits with, which .githooks/scan-reads first proves git can print
+  # whole, since gitleaks exits 0 when its own git log fails. They read a file as text, whatever
+  # .gitattributes or git's own look says of it (--text, --no-textconv), give a merge commit's own
+  # lines, against the merge git redoes (--remerge-diff), and keep a color setting and renames out of
+  # the patch.
+  set -f
+  log_opts=$(sh "$top/.githooks/scan-reads" range $range </dev/null)
+  code=$?
+  set +f
+  if [ "$code" -ne 0 ]; then
+    printf '%s\n' "The push is refused: the key scan couldn't read every commit this push adds." >&2
+    status=1
+    continue
+  fi
+  # --ignore-gitleaks-allow, so that a line can't allow itself; --config, main's rules.
+  report=$("$bin" git "$top" --no-banner --redact --log-level error --exit-code 3 \
+    --config "$cfg" --ignore-gitleaks-allow \
+    --log-opts="$log_opts" --report-format template \
+    --report-template "$top/.githooks/scanner-report.tmpl" --report-path - </dev/null)
+  code=$?
+
+  case "$code" in
+    0) ;;
+    3)
+      [ -n "$found" ] || printf '%s\n' "The push is refused: a key is in what it carries." >&2
+      printf '%s\n' "$report" | sed '/^$/d; s/^/  /' >&2
+      found=yes
+      status=1
+      ;;
+    *)
+      printf '%s\n' "The push is refused: the key scan didn't finish (exit $code)." >&2
+      status=1
+      ;;
+  esac
+
+  # The messages: no patch holds one, so each commit's goes through gitleaks on its own, behind the
+  # commit's id, with the same rules. A find prints as the message and its line, the subject being
+  # line 1.
+  set -f
+  commits=$(git rev-list $range </dev/null)
+  code=$?
+  set +f
+  if [ "$code" -ne 0 ]; then
+    printf '%s\n' "The push is refused: the key scan didn't finish (exit $code)." >&2
+    status=1
+    continue
+  fi
+  for commit in $commits; do
+    message=$(git log -1 --format=%B "$commit" </dev/null) &&
+      printf '%s\n%s\n' "$commit" "$message" >"$text_file"
+    code=$?
+    if [ "$code" -eq 0 ]; then
+      report=$(sh "$top/.githooks/scan-reads" text "$bin" "$cfg" "$text_file" \
+        "the message of $(printf '%.8s' "$commit")" </dev/null)
+      code=$?
+    fi
+    case "$code" in
+      0) ;;
+      3)
+        [ -n "$found" ] || printf '%s\n' "The push is refused: a key is in what it carries." >&2
+        printf '%s\n' "$report" | while read -r rule line; do
+          printf '  %s message:%s %.8s\n' "$rule" "$((line - 1))" "$commit" >&2
+        done
+        found=yes
+        status=1
+        ;;
+      *)
+        printf '%s\n' "The push is refused: the key scan didn't finish (exit $code)." >&2
+        status=1
+        ;;
+    esac
+    # The added lines of the paths holding gitleaks.toml, which the first scan never reads: gitleaks'
+    # default config skips every such path (.githooks/scan-reads says why, and how they are read).
+    report=$(sh "$top/.githooks/scan-reads" paths "$bin" "$commit" </dev/null)
+    code=$?
+    case "$code" in
+      0) ;;
+      3)
+        [ -n "$found" ] || printf '%s\n' "The push is refused: a key is in what it carries." >&2
+        printf '%s\n' "$report" | sed '/^$/d; s/^/  /' >&2
+        found=yes
+        status=1
+        ;;
+      *)
+        printf '%s\n' "The push is refused: the key scan didn't finish (exit $code)." >&2
+        status=1
+        ;;
+    esac
+  done
+done
+
+if [ -n "$found" ]; then
+  printf '%s\n' "Take the key out of the commits and the tags, and revoke it if it was ever real." \
+    "A false find goes on .gitleaks.toml, in a pull request of its own, merged to main first (one in a path holding gitleaks.toml is reworded instead); this scan read $remote's main at $trunk_id." >&2
+elif [ -n "$ready" ] && [ "$status" -eq 0 ]; then
+  echo "Key scan: no key in what this push carries." >&2
+fi
+exit "$status"
